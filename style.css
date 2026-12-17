@@ -364,6 +364,18 @@ button:disabled { cursor: not-allowed; opacity: 0.4; }
 .sb-row input[type=range] { flex: 1; min-width: 60px; accent-color: var(--magenta); }
 .sb-val { width: 28px; text-align: right; font-variant-numeric: tabular-nums; color: #ddd8ff; }
 
+/* 마이크로비트 코드 받기 */
+.code-get {
+  margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+  font-size: 13px; color: var(--muted);
+}
+.code-get b { color: #ddd8ff; }
+.code-btn {
+  padding: 5px 11px; border-radius: 9px; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none;
+  background: rgba(61, 242, 255, 0.12); border: 1px solid rgba(61, 242, 255, 0.5); color: #fff;
+}
+.code-btn:hover { background: rgba(61, 242, 255, 0.28); }
+
 .keys-help { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .keys-help b { color: #ddd8ff; }
 kbd {

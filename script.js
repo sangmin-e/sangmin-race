@@ -2685,7 +2685,7 @@
         if (!this.everData && !this.noDataWarned && t - this.connectedAt > 3500) {
           this.noDataWarned = true;
           showModal('P' + this.n + ' 포트는 열렸지만 센서 데이터가 들어오지 않습니다', '마이크로비트에서 게임용 코드(microbit.py)가 실행되고 있지 않은 것 같습니다.', [
-            'Mu Editor에서 microbit.py를 열고 [Flash]로 다시 업로드하세요.',
+            '시작 화면의 [📥 코드 받기] 또는 [📋 코드 복사]로 microbit.py를 받아, Mu Editor에서 [Flash]로 업로드하세요.',
             '업로드 후 마이크로비트 LED에 체크(✔) 표시가 나타나는지 확인하세요.',
             '마이크로비트 뒷면의 리셋 버튼을 한 번 눌러 보세요.',
             'Flash가 끝나면 Mu Editor를 완전히 종료한 뒤 [해제] → [연결]을 다시 누르세요.'
@@ -2800,6 +2800,39 @@
     settings.timeMin = clamp(Number(ui.timeRange.value) || 2, 1, 5);
     store.set('timeMin', settings.timeMin);
     selectMode(settings.mode);
+  });
+
+  // 마이크로비트 코드 복사: Mu의 빈 창에 붙여 넣고 Flash 하면 됨
+  let microbitCode = '';
+  fetch('microbit.py', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((t) => { microbitCode = t; }).catch(() => {});
+  function copyText(text) {
+    // 1) 클립보드 API → 2) 안 되면 예전 방식(execCommand)
+    const legacy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(() => true, () => legacy());
+    }
+    return Promise.resolve(legacy());
+  }
+  $('btn-copy-code').addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (!microbitCode) { toast('코드를 아직 불러오는 중이에요. 잠시 후 다시 누르거나 📥 코드 받기를 쓰세요.', 'warn', 4000); return; }
+    copyText(microbitCode).then((ok) => {
+      if (!ok) { toast('복사하지 못했어요. 📥 코드 받기로 파일을 내려받아 Mu에서 [Load]로 여세요.', 'warn', 5000); return; }
+      showModal('📋 마이크로비트 코드를 복사했어요', 'Mu Editor에서 아래 순서대로 하면 됩니다. (마이크로비트마다 처음 한 번만)', [
+        'Mu Editor를 열고 모드를 [BBC micro:bit]로 고릅니다.',
+        '[New]로 빈 창을 열고 Ctrl+V로 붙여 넣습니다.',
+        '마이크로비트를 USB로 꽂고 [Flash]를 누릅니다. LED에 ✔가 나오면 성공!',
+        'Mu를 완전히 종료한 뒤, 이 화면의 🔌 연결 버튼을 누르세요.'
+      ]);
+    });
   });
 
   $('btn-start').addEventListener('click', () => { Sound.click(); startGame(); });
