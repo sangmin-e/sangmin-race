@@ -90,6 +90,13 @@
       </div>
 
       <div class="mode-opts">
+        <div class="opt" id="opt-vstype">
+          <span class="opt-label">⚔️ 대결 방식</span>
+          <div class="seg">
+            <button class="seg-btn" data-vs="score">⏱ 점수 대결</button>
+            <button class="seg-btn" data-vs="finish">🏁 도착 대결 (4km)</button>
+          </div>
+        </div>
         <div class="opt" id="opt-time">
           <span class="opt-label">⏱ 제한 시간</span>
           <input type="range" id="time-range" min="1" max="5" step="1" value="2">
@@ -153,7 +160,7 @@
       </div>
 
       <div class="keys-help">
-        <span><b>마이크로비트</b> 기울이기 = 조향 · <kbd>A</kbd> 가속 · <kbd>B</kbd> 브레이크</span>
+        <span><b>마이크로비트</b> 기울이기 = 조향 · <kbd>A</kbd> 가속 · <kbd>B</kbd> 브레이크 (2인 대결은 🚀 미사일)</span>
         <span><b>키보드</b> 1인: <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> · 2인: P1 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / P2 방향키 · <kbd>P</kbd> 일시정지 · <kbd>F</kbd> 전체화면</span>
       </div>
     </div>

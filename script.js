@@ -48,6 +48,9 @@
   const SHOULDER = 1.0;
   const MIN_SPEED = 8;                     // 고속도로 최저 속도 (m/s)
   const LANE_SPEED = [4, 6, 8, 10];        // 일반 차량 속도 (m/s)
+  const VS_DIST = 4000;                    // 2인 도착 대결 거리 (m)
+  const MISSILES = 10;                     // 2인 대결 미사일 개수
+  const SLOW_TIME = 3;                     // 미사일에 맞으면 감속되는 시간 (초)
   const SPAWN_AHEAD = 230;                 // 앞쪽 몇 m에 차량을 만들지
   const RACE_TIME = 120;                   // 경기장 레이스 (시간제) 2분
   const RACE_LAPS = 8;                     // 경기장 레이스 (완주제) 바퀴 수
@@ -100,6 +103,7 @@
     timeMin: clamp(Number(store.get('timeMin', 2)) || 2, 1, 5),
     raceP: store.get('raceP', 1) === 2 ? 2 : 1,
     raceType: store.get('raceType', 'time') === 'laps' ? 'laps' : 'time',
+    vsType: store.get('vsType', 'score') === 'finish' ? 'finish' : 'score',
     diff: ['easy', 'normal', 'hard'].indexOf(store.get('diff', 'normal')) >= 0 ? store.get('diff', 'normal') : 'normal',
     musicVol: clamp(Number(store.get('musicVol', 60)), 0, 100),
     sfxVol: clamp(Number(store.get('sfxVol', 80)), 0, 100),
@@ -265,6 +269,19 @@
     },
 
     click() { this.tone(1400, 0.05, 'square', 0.05); },
+    launch() {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      this.noise(0.4, 0.22, 2200, 'bandpass', t);
+      this.tone(260, 0.35, 'sawtooth', 0.06, t, 1100);
+    },
+    boom() {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      this.noise(0.6, 0.7, 700, 'lowpass', t);
+      this.tone(120, 0.45, 'sine', 0.35, t, 38);
+    },
+    empty() { this.tone(220, 0.12, 'square', 0.06); },
     beep(high) { this.tone(high ? 988 : 494, high ? 0.5 : 0.22, 'square', 0.16); },
     tick() { this.tone(1200, 0.08, 'square', 0.1); },
     pass() { this.tone(700, 0.09, 'triangle', 0.12, 0, 1050); },
@@ -1414,6 +1431,111 @@
     }
   }
 
+  // ---------- 미사일 (2인 대결) ----------
+  const missiles = [];
+  const missilePool = [];
+  const missileBodyMat = new THREE.MeshStandardMaterial({ color: 0xe8e8f0, metalness: 0.6, roughness: 0.3 });
+  const missileNoseMat = new THREE.MeshStandardMaterial({ color: 0xff3d5e, emissive: 0x661020, roughness: 0.4 });
+  function buildMissile() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.9, 10), missileBodyMat);
+    body.rotation.x = Math.PI / 2;
+    g.add(body);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.35, 10), missileNoseMat);
+    nose.rotation.x = -Math.PI / 2; nose.position.z = -0.62;
+    g.add(nose);
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffa040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    flame.scale.set(1.6, 1.6, 1); flame.position.z = 0.7;
+    g.add(flame);
+    scene.add(g);
+    return g;
+  }
+  function clearMissiles() {
+    while (missiles.length) { const m = missiles.pop(); m.mesh.visible = false; missilePool.push(m.mesh); }
+  }
+  function fireMissile(h) {
+    if (!h || game.state !== 'playing' || game.mode !== 'versus' || h.fireCD > 0) return;
+    if (h.missiles <= 0) { popup('미사일 없음', 'bad', h.pIndex); Sound.empty(); h.fireCD = 0.3; return; }
+    h.missiles--;
+    h.mShots++;
+    h.fireCD = 0.35;
+    const mesh = missilePool.pop() || buildMissile();
+    mesh.visible = true;
+    missiles.push({ mesh, owner: h, s: h.s + h.hl + 0.4, x: h.x, vs: h.speed + 70, life: 2.4 });
+    Sound.launch();
+  }
+  function explodeMissile(i, x, s) {
+    const m = missiles[i];
+    burst(x, 0.9, -s, 26, 0.9);
+    Sound.boom();
+    m.mesh.visible = false;
+    missilePool.push(m.mesh);
+    missiles.splice(i, 1);
+  }
+  function updateMissiles(dt, live) {
+    for (let i = missiles.length - 1; i >= 0; i--) {
+      const m = missiles[i];
+      const s0 = m.s;
+      m.s += m.vs * dt;
+      m.life -= dt;
+      m.mesh.position.set(m.x, 0.75, -m.s);
+      if (m.life <= 0) { m.mesh.visible = false; missilePool.push(m.mesh); missiles.splice(i, 1); continue; }
+      if (!live) continue;
+      // 상대 차에 명중
+      const foe = game.humans.find((p) => p !== m.owner);
+      if (foe && Math.abs(foe.x - m.x) < foe.hw + 0.35 && foe.s + foe.hl > s0 && foe.s - foe.hl < m.s) {
+        foe.slowT = SLOW_TIME;
+        foe.slowBy = m.owner;
+        foe.cam.shake = 0.8;
+        m.owner.mHits++;
+        popup('🚀 미사일에 맞음! ' + SLOW_TIME + '초 감속', 'bad', foe.pIndex);
+        popup('🎯 명중!', 'near', m.owner.pIndex);
+        ctrlSend(foe.pIndex, 'X');
+        explodeMissile(i, foe.x, foe.s);
+        continue;
+      }
+      // 앞의 차량·장애물 제거
+      for (const o of traffic) {
+        if (o.dead) continue;
+        if (Math.abs(o.x - m.x) < o.hw + 0.3 && o.s + o.hl > s0 && o.s - o.hl < m.s) {
+          o.dead = true;
+          m.owner.mKills++;
+          popup('💥 격파!', '', m.owner.pIndex);
+          explodeMissile(i, o.x, o.s);
+          break;
+        }
+      }
+    }
+  }
+
+  // ---------- 2인 도착 대결 결승선 ----------
+  const finishGate = new THREE.Group();
+  {
+    const checker = canvasTexture(256, 32, (c, w, h) => {
+      const n = 16, sq = w / n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) { c.fillStyle = (i + j) % 2 ? '#111' : '#fff'; c.fillRect(i * sq, j * (h / 2), sq, h / 2); }
+    });
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF * 2, 3), new THREE.MeshStandardMaterial({ map: checker, roughness: 0.6 }));
+    line.rotation.x = -Math.PI / 2; line.position.y = 0.04;
+    finishGate.add(line);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x23233a, metalness: 0.6, roughness: 0.4 });
+    finishGate.add(box(0.7, 8, 0.7, poleMat, -(ROAD_HALF + 1.2), 4, 0));
+    finishGate.add(box(0.7, 8, 0.7, poleMat, ROAD_HALF + 1.2, 4, 0));
+    const signTex = canvasTexture(1024, 128, (c, w, h) => {
+      const gr = c.createLinearGradient(0, 0, w, 0);
+      gr.addColorStop(0, '#ff3d7f'); gr.addColorStop(0.5, '#b56bff'); gr.addColorStop(1, '#3df2ff');
+      c.fillStyle = gr; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#fff'; c.font = 'italic 900 80px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('🏁  FINISH  🏁', w / 2, h / 2 + 4);
+    });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF + 1.6) * 2, 1.8, 0.4), new THREE.MeshBasicMaterial({ map: signTex }));
+    sign.position.y = 8;
+    finishGate.add(sign);
+    finishGate.position.set(0, 0, -VS_DIST);
+    finishGate.visible = false;
+    scene.add(finishGate);
+  }
+
   // ===============================================================
   //  게임 상태
   // ===============================================================
@@ -1461,7 +1583,8 @@
       s, x, vx: 0, speed: speed || 0, stun: 0, invuln: 0, spinA: 0, spinRate: 0, yawVis: 0, rollVis: 0,
       score: 0, dodged: 0, combo: 0, maxCombo: 0, crashes: 0, topSpeed: 0, distance: 0,
       lapIdx: Math.floor(s / Track.L), lapStart: 0, bestLap: 0, lastLap: 0, rank: 1, prevRank: 1, finalS: null, finished: false, finishT: 0, finishPos: 0,
-      accelOn: false, brakeOn: false, kbSteer: 0, scrapeT: 0
+      accelOn: false, brakeOn: false, kbSteer: 0, scrapeT: 0,
+      missiles: MISSILES, mShots: 0, mHits: 0, mKills: 0, slowT: 0, slowBy: null, fireCD: 0, smokeT: 0
     });
     c.mesh.visible = true;
     c.mesh.rotation.set(0, 0, 0);
@@ -1483,12 +1606,16 @@
     game.humans = players.slice(0, nH);
     players.forEach((p, i) => { p.mesh.visible = i < nH; });
     aiCars.forEach((a) => { a.mesh.visible = false; });
-    game.timed = mode !== 'normal';
+    game.vsFinish = mode === 'versus' && settings.vsType === 'finish';
+    game.timed = mode !== 'normal' && !game.vsFinish;
+    game.winner = null;
+    clearMissiles();
+    finishGate.visible = game.vsFinish;
     game.laps = mode === 'race' && settings.raceType === 'laps';
     game.finishCount = 0;
     game.timeLimit = mode === 'race' ? (game.laps ? RACE_LAP_TIME : RACE_TIME) : settings.timeMin * 60;
     game.timeLeft = game.timeLimit;
-    game.levelTime = (mode === 'normal' ? 20 : Math.max(10, game.timeLimit / 9)) * diff().level;
+    game.levelTime = (mode === 'normal' ? 20 : game.vsFinish ? 14 : Math.max(10, game.timeLimit / 9)) * diff().level;
     game.level = 1;
     game.elapsed = 0;
     game.warnSec = 11;
@@ -1566,6 +1693,8 @@
   }
 
   function goMenu() {
+    clearMissiles();
+    finishGate.visible = false;
     clearTraffic();
     clearParticles();
     aiCars.forEach((a) => { a.mesh.visible = false; });
@@ -1610,6 +1739,11 @@
     game.state = 'ending';
     game.endReason = reason;
     game.endT = delay;
+    if (reason === 'arrive') {
+      banner('🏁 ' + game.winner.name + ' 도착!');
+      Sound.fanfare();
+      game.humans.forEach((h) => ctrlSend(h.pIndex, h === game.winner ? 'V' : 'X'));
+    }
     if (reason === 'finish') {
       for (const c of game.raceCars) c.finalS = c.s;
       banner('🏁 FINISH!');
@@ -1651,20 +1785,38 @@
     } else if (m === 'versus') {
       const a = game.humans[0], b = game.humans[1];
       const sa = Math.floor(a.score), sb = Math.floor(b.score);
-      title = sa === sb ? '무승부!' : (sa > sb ? '🏆 P1 승리!' : '🏆 P2 승리!');
-      sub = settings.timeMin + '분 2인 대결 · 점수가 높은 사람이 이겨요';
       const row = (name, va, vb, fmt, higher) => {
         const wa = higher ? va > vb : va < vb, wb = higher ? vb > va : vb < va;
         return '<tr><td>' + name + '</td><td class="' + (wa ? 'win' : '') + '">' + fmt(va) + '</td><td class="' + (wb ? 'win' : '') + '">' + fmt(vb) + '</td></tr>';
       };
+      const missileRows = row('🎯 미사일 명중', a.mHits, b.mHits, String, true) +
+        row('💥 장애물 격파', a.mKills, b.mKills, String, true) +
+        row('🚀 사용한 미사일', a.mShots, b.mShots, (v) => v + ' / ' + MISSILES, false);
+      if (game.vsFinish) {
+        const w = game.winner;
+        title = w ? '🏆 ' + w.name + ' 승리!' : '무승부!';
+        sub = (VS_DIST / 1000) + 'km 도착 대결 · 먼저 도착한 사람이 이겨요';
+        const res = (c) => (c.finished ? '🏁 ' + fmtLap(c.finishT) : '남은 ' + fmtNum(Math.max(0, VS_DIST - c.s)) + ' m');
+        const ra = a === w ? 'win' : '', rb = b === w ? 'win' : '';
+        body = '<table class="vs-table"><tr><th></th><th class="p1">P1</th><th class="p2">P2</th></tr>' +
+          '<tr><td>결과</td><td class="' + ra + '">' + res(a) + '</td><td class="' + rb + '">' + res(b) + '</td></tr>' +
+          missileRows +
+          row('충돌 횟수', a.crashes, b.crashes, String, false) +
+          row('최고 속도', Math.round(a.topSpeed * 3.6), Math.round(b.topSpeed * 3.6), (v) => v + ' km/h', true) +
+          '</table>';
+        ui.resTitle.textContent = title;
+      } else {
+      title = sa === sb ? '무승부!' : (sa > sb ? '🏆 P1 승리!' : '🏆 P2 승리!');
+      sub = settings.timeMin + '분 점수 대결 · 점수가 높은 사람이 이겨요';
       body = '<table class="vs-table"><tr><th></th><th class="p1">P1</th><th class="p2">P2</th></tr>' +
-        row('점수', sa, sb, fmtNum, true) +
+        row('점수', sa, sb, fmtNum, true) + missileRows +
         row('주행 거리', a.distance, b.distance, (v) => fmtNum(v) + ' m', true) +
         row('피한 장애물', a.dodged, b.dodged, String, true) +
         row('충돌 횟수', a.crashes, b.crashes, String, false) +
         row('최대 콤보', a.maxCombo, b.maxCombo, String, true) +
         row('최고 속도', Math.round(a.topSpeed * 3.6), Math.round(b.topSpeed * 3.6), (v) => v + ' km/h', true) +
         '</table>';
+      }
     } else {
       const sv = (c) => (c.finalS !== null ? c.finalS : c.s);
       const order = game.raceCars.slice().sort(raceCmp);
@@ -1869,6 +2021,19 @@
       if (c.x > lim) { c.x = lim; c.vx = Math.min(0, c.vx); }
       if (c.x < -lim) { c.x = -lim; c.vx = Math.max(0, c.vx); }
     }
+    // 미사일에 맞은 차: SLOW_TIME초 동안 상대 속도의 절반까지만
+    if (c.slowT > 0) {
+      c.slowT -= dt;
+      const cap = Math.max(MIN_SPEED * 0.5, (c.slowBy ? c.slowBy.speed : c.speed) * 0.5);
+      if (c.speed > cap) c.speed += (cap - c.speed) * Math.min(1, dt * 6);
+      c.smokeT -= dt;
+      if (c.smokeT <= 0) { c.smokeT = 0.12; const w = carWorld(c, 0, -1.5, TMP); burst(w.x, 0.9, w.z, 2, 0.35); }
+      if (c.slowT <= 0) {
+        c.slowT = 0; c.slowBy = null;
+        if (c.isHuman && game.state === 'playing') { popup('복귀!', 'near', c.pIndex); ctrlSend(c.pIndex, 'G'); }
+      }
+    }
+    if (c.fireCD > 0) c.fireCD -= dt;
     c.s += c.speed * dt;
     c.distance += c.speed * dt;
     c.topSpeed = Math.max(c.topSpeed, c.speed);
@@ -2020,10 +2185,11 @@
     if (kb.steer === 0 && Math.abs(h.kbSteer) < 0.01) h.kbSteer = 0;
     const c = controllerFor(h.pIndex);
     if (c) c.usedAt = nowMs();
+    const versus = game.mode === 'versus';      // 2인 대결: 브레이크 없이 계속 질주 (B = 미사일)
     return {
       steer: kb.steer !== 0 || !c ? h.kbSteer : c.steer,
       accel: kb.up || !!(c && c.a),
-      brake: kb.down || !!(c && c.b)
+      brake: !versus && (kb.down || !!(c && c.b))
     };
   }
 
@@ -2055,11 +2221,22 @@
       if (game.humans.length === 2) resolveContacts(game.humans);
       if (playing) {
         while (game.nextSpawnS < leadS() + SPAWN_AHEAD) {
+          if (game.vsFinish && game.nextSpawnS > VS_DIST - 40) break;   // 결승선 너머엔 장애물 없음
           spawnRow(game.nextSpawnS);
           game.nextSpawnS += nextGap();
         }
       }
       updateTraffic(dt, playing);
+      updateMissiles(dt, playing);
+      if (playing && game.vsFinish) {
+        for (const h of game.humans) {
+          if (!h.finished && h.s >= VS_DIST) {
+            h.finished = true;
+            h.finishT = game.elapsed;
+            if (!game.winner) { game.winner = h; endGame('arrive', 3); }
+          }
+        }
+      }
     } else {
       for (const c of game.raceCars) {
         const inp = c.isHuman ? (playing ? readInput(c, dt) : NO_INPUT) : aiInput(c, dt);
@@ -2167,7 +2344,8 @@
     ui.modeIcon.textContent = inGame ? M.icon : '🏎️';
     ui.modeName.textContent = inGame
       ? M.name + (game.mode === 'race' && game.humans.length === 2 ? ' · 2인' : '') +
-        (game.mode === 'timeattack' || game.mode === 'versus' ? ' · ' + settings.timeMin + '분' : '') + ' · ' + diff().name
+        (game.mode === 'timeattack' || (game.mode === 'versus' && !game.vsFinish) ? ' · ' + settings.timeMin + '분' : '') +
+        (game.vsFinish ? ' · 도착 ' + (VS_DIST / 1000) + 'km' : '') + ' · ' + diff().name
       : '모드 선택';
     app.classList.toggle('playing', inGame);
     app.classList.toggle('split', isSplit());
@@ -2190,7 +2368,9 @@
       hset(h, 'spd', h.speed, String(kmh));
       hstyle(h, 'arc', h.arc, 'strokeDasharray', Math.round(clamp(kmh / 260, 0, 1) * 100) + ' 100');
       h.acc.classList.toggle('on', game.state === 'playing' && c.accelOn);
-      h.brk.classList.toggle('on', game.state === 'playing' && c.brakeOn);
+      const versus = game.mode === 'versus';
+      hset(h, 'brkTxt', h.brk, versus ? '🚀 발사 ' + c.missiles : '■ 브레이크');
+      h.brk.classList.toggle('on', game.state === 'playing' && (versus ? c.fireCD > 0.15 : c.brakeOn));
       if (circuit) {
         hset(h, 'label', h.label, '순위');
         hset(h, 'value', h.value, c.rank + ' / ' + RACE_CARS);
@@ -2202,6 +2382,19 @@
         hset(h, 'lvm', h.lvMax, game.laps ? '/ ' + RACE_LAPS : '');
         hstyle(h, 'diff', h.diff, 'width', Math.round(((((c.s % Track.L) + Track.L) % Track.L) / Track.L) * 100) + '%');
       } else {
+        if (game.vsFinish) {
+          const left = Math.max(0, VS_DIST - c.s);
+          const gap = c.s - game.humans[1 - i].s;
+          hset(h, 'label', h.label, '남은 거리');
+          hset(h, 'value', h.value, c.finished ? '🏁 도착' : fmtNum(left) + ' m');
+          hset(h, 'sub', h.sub, '상대보다 ' + (gap >= 0 ? fmtNum(gap) + ' m 앞섬' : fmtNum(-gap) + ' m 뒤짐'));
+          hset(h, 'combo', h.combo, '🚀 미사일 ' + c.missiles + ' / ' + MISSILES + (c.slowT > 0 ? ' · 💫 감속 ' + c.slowT.toFixed(1) + '초' : ''));
+          hset(h, 'lvl', h.lvLabel, '레벨');
+          hset(h, 'lv', h.lv, String(game.level));
+          hset(h, 'lvm', h.lvMax, '/ 10');
+          hstyle(h, 'diff', h.diff, 'width', Math.round(clamp(c.s / VS_DIST, 0, 1) * 100) + '%');
+          return;
+        }
         hset(h, 'label', h.label, '점수');
         hset(h, 'value', h.value, fmtNum(c.score));
         let sub;
@@ -2214,7 +2407,10 @@
           sub = '최고 점수 ' + fmtNum(Math.max(Number(store.get('best', 0)) || 0, c.score));
         }
         hset(h, 'sub', h.sub, sub);
-        hset(h, 'combo', h.combo, c.combo >= 3 ? '🔥 콤보 ' + c.combo + ' (x' + (1 + Math.min(c.combo, 20) * 0.05).toFixed(2) + ')' : '');
+        const comboTxt = c.combo >= 3 ? '🔥 콤보 ' + c.combo + ' (x' + (1 + Math.min(c.combo, 20) * 0.05).toFixed(2) + ')' : '';
+        hset(h, 'combo', h.combo, game.mode === 'versus'
+          ? '🚀 미사일 ' + c.missiles + ' / ' + MISSILES + (c.slowT > 0 ? ' · 💫 감속 ' + c.slowT.toFixed(1) + '초' : '') + (comboTxt ? ' · ' + comboTxt : '')
+          : comboTxt);
         hset(h, 'lvl', h.lvLabel, '레벨');
         hset(h, 'lv', h.lv, String(game.level));
         hset(h, 'lvm', h.lvMax, '/ 10');
@@ -2758,6 +2954,10 @@
   // ---------- 마이크로비트 버튼 (누르는 순간) ----------
   function onCtrlButton(idx, btn) {
     const ready = nowMs() > game.readyAt;
+    if (game.state === 'playing' && game.mode === 'versus') {
+      if (btn === 'B') fireMissile(game.humans[idx]);
+      return;
+    }
     if (game.state === 'menu') {
       if (btn === 'A') startGame();
       else selectMode(MODE_ORDER[(MODE_ORDER.indexOf(settings.mode) + 1) % MODE_ORDER.length]);
@@ -2775,7 +2975,9 @@
     settings.mode = mode;
     store.set('mode', mode);
     document.querySelectorAll('.mode-card').forEach((el) => el.classList.toggle('selected', el.dataset.mode === mode));
-    ui.optTime.hidden = !(mode === 'timeattack' || mode === 'versus');
+    ui.optTime.hidden = !(mode === 'timeattack' || (mode === 'versus' && settings.vsType === 'score'));
+    $('opt-vstype').hidden = mode !== 'versus';
+    document.querySelectorAll('.seg-btn[data-vs]').forEach((el) => el.classList.toggle('selected', el.dataset.vs === settings.vsType));
     ui.optPlayers.hidden = mode !== 'race';
     $('opt-racetype').hidden = mode !== 'race';
     document.querySelectorAll('.seg-btn[data-diff]').forEach((el) => el.classList.toggle('selected', el.dataset.diff === settings.diff));
@@ -2791,7 +2993,11 @@
     const desc = {
       normal: '도로의 차와 공사 바리케이드를 피해 달리세요. <b>충돌하면 게임 끝!</b> 20초마다 레벨이 올라 빨라집니다. 연속으로 피하면 <b>콤보 보너스</b>.<br>🏆 최고 점수: <b>' + fmtNum(best) + '</b>',
       timeattack: '<b>' + settings.timeMin + '분</b> 안에 최대한 높은 점수를 만드세요. 충돌해도 끝나지 않지만 <b>잠시 멈추고 콤보가 끊깁니다</b>. 시간이 갈수록 빨라져요.<br>🏆 ' + settings.timeMin + '분 최고 점수: <b>' + fmtNum(bestTa) + '</b>',
-      versus: '두 대가 같은 도로를 달리는 <b>' + settings.timeMin + '분 점수 대결</b>! 화면이 좌우로 나뉩니다. 차끼리 부딪히면 <b>서로 밀어낼 수 있어요</b>.<br>P1 = 마이크로비트 1 (또는 <b>W A S D</b>) · P2 = 마이크로비트 2 (또는 <b>방향키</b>)',
+      versus: (settings.vsType === 'finish'
+        ? '두 대가 같은 도로에서 <b>' + (VS_DIST / 1000) + 'km 앞 결승선</b>까지 달려요. <b>먼저 도착하면 승리!</b>'
+        : '두 대가 같은 도로를 달리는 <b>' + settings.timeMin + '분 점수 대결</b>!') +
+        ' 브레이크 없이 계속 달리고, <b>B = 🚀 미사일 발사 (' + MISSILES + '발)</b>. 앞의 차·장애물을 부수거나, 상대를 맞히면 <b>' + SLOW_TIME + '초 동안 내 속도의 절반</b>으로 느려져요.' +
+        '<br>P1 = 마이크로비트 1 (또는 <b>W A D</b>, 발사 <b>S</b>) · P2 = 마이크로비트 2 (또는 <b>← → ↑</b>, 발사 <b>↓</b>)',
       race: (settings.raceType === 'laps'
         ? '경기장에서 <b>8대가 동시에 출발해 ' + RACE_LAPS + '바퀴</b>를 돕니다. <b>먼저 결승선에 들어온 차가 우승!</b> 제한 시간은 <b>3분</b>, 시간 안에 못 들어오면 멀리 간 순서로 순위가 정해져요.'
         : '경기장에서 <b>8대가 동시에 출발하는 2분 레이스</b>. 2분 뒤 가장 멀리 간 차가 우승!') + ' 커브에서는 바깥으로 밀리니 <b>B로 속도를 줄이며</b> 돌아요. 2인을 고르면 두 명이 함께 출발합니다.<br>🏆 최고 랩: <b>' + fmtLap(bestLap) + '</b>' + (settings.raceType === 'laps' && bestFinish ? ' · 최고 완주: <b>' + fmtLap(bestFinish) + '</b>' : '') + (bestRank ? ' · 최고 순위: <b>' + bestRank + '위</b>' : '')
@@ -2808,6 +3014,13 @@
     el.blur();
     settings.diff = DIFFS[el.dataset.diff] ? el.dataset.diff : 'normal';
     store.set('diff', settings.diff);
+    selectMode(settings.mode);
+  }));
+  document.querySelectorAll('.seg-btn[data-vs]').forEach((el) => el.addEventListener('click', () => {
+    Sound.init(); Sound.click();
+    el.blur();
+    settings.vsType = el.dataset.vs === 'finish' ? 'finish' : 'score';
+    store.set('vsType', settings.vsType);
     selectMode(settings.mode);
   }));
   document.querySelectorAll('.seg-btn[data-rt]').forEach((el) => el.addEventListener('click', () => {
@@ -2962,6 +3175,10 @@
     if (GAME_KEYS.indexOf(e.code) >= 0) {
       if (tag === 'INPUT') e.target.blur();
       e.preventDefault();
+      if (!e.repeat && game.state === 'playing' && game.mode === 'versus') {
+        if (e.code === 'KeyS') fireMissile(game.humans[0]);
+        if (e.code === 'ArrowDown') fireMissile(game.humans[1]);
+      }
       keys[e.code] = true;
       Sound.init();
       if (game.state === 'menu' && !e.repeat && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
