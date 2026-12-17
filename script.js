@@ -49,7 +49,7 @@
   const MIN_SPEED = 8;                     // 고속도로 최저 속도 (m/s)
   const LANE_SPEED = [4, 6, 8, 10];        // 일반 차량 속도 (m/s)
   const VS_DIST = 4000;                    // 2인 도착 대결 거리 (m)
-  const MISSILE_INF = 21;                  // 미사일 슬라이더 맨 끝 = 무한대
+  const MISSILE_INF = 201;                 // 미사일 슬라이더 맨 끝 = 무한대
   const RAM_POINTS = 200;                  // 2인 점수 대결: 상대를 뒤에서 들이받으면 얻는 점수
   const SLOW_TIME = 3;                     // 미사일에 맞으면 감속되는 시간 (초)
   const SPAWN_AHEAD = 230;                 // 앞쪽 몇 m에 차량을 만들지
@@ -108,7 +108,8 @@
     raceP: store.get('raceP', 1) === 2 ? 2 : 1,
     raceType: store.get('raceType', 'time') === 'laps' ? 'laps' : 'time',
     vsType: store.get('vsType', 'score') === 'finish' ? 'finish' : 'score',
-    missiles: clamp(Math.round(Number(store.get('missiles', 10))), 0, MISSILE_INF) || 0,
+    // 'missileCount' (0~200, 201=∞). 예전 'missiles' 값은 21이 ∞였으므로 옮겨 줌
+    missiles: clamp(Math.round(Number(store.get('missileCount', (() => { const o = Number(store.get('missiles', 10)); return o >= 21 ? 201 : o; })()))), 0, MISSILE_INF) || 0,
     diff: ['easy', 'normal', 'hard'].indexOf(store.get('diff', 'normal')) >= 0 ? store.get('diff', 'normal') : 'normal',
     musicVol: clamp(Number(store.get('musicVol', 60)), 0, 100),
     sfxVol: clamp(Number(store.get('sfxVol', 80)), 0, 100),
@@ -3055,7 +3056,7 @@
   }));
   $('missile-range').addEventListener('input', () => {
     settings.missiles = clamp(Math.round(Number($('missile-range').value) || 0), 0, MISSILE_INF);
-    store.set('missiles', settings.missiles);
+    store.set('missileCount', settings.missiles);
     selectMode(settings.mode);
   });
   ui.timeRange.addEventListener('input', () => {
