@@ -336,7 +336,7 @@ button:disabled { cursor: not-allowed; opacity: 0.4; }
 .opt[hidden] { display: none; }
 .opt-label { font-size: 14px; font-weight: 700; width: 100px; text-align: left; }
 .opt input[type=range] { flex: 1; accent-color: var(--magenta); height: 22px; }
-.opt b { width: 46px; font-size: 18px; color: var(--amber); text-align: right; }
+.opt b { min-width: 72px; font-size: 18px; color: var(--amber); text-align: right; white-space: nowrap; }
 .seg { display: flex; flex: 1; gap: 6px; }
 .seg-btn {
   flex: 1; padding: 8px; border-radius: 10px; font-size: 14px; font-weight: 700;
