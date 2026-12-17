@@ -288,6 +288,18 @@
       this.tone(120, 0.45, 'sine', 0.35, t, 38);
     },
     empty() { this.tone(220, 0.12, 'square', 0.06); },
+    // 불꽃놀이: 휘이익 올라가서 펑, 지지직
+    fireworks(times) {
+      if (!this.ctx) return;
+      const t0 = this.ctx.currentTime;
+      times.forEach((bt) => {
+        const t = t0 + bt;
+        this.tone(rand(700, 900), 0.45, 'sine', 0.025, t - 0.5, rand(1500, 1900));
+        this.noise(0.7, 0.55, 420, 'lowpass', t);
+        this.tone(90, 0.5, 'sine', 0.25, t, 40);
+        this.noise(0.9, 0.09, 6500, 'highpass', t + 0.12);
+      });
+    },
     beep(high) { this.tone(high ? 988 : 494, high ? 0.5 : 0.22, 'square', 0.16); },
     tick() { this.tone(1200, 0.08, 'square', 0.1); },
     pass() { this.tone(700, 0.09, 'triangle', 0.12, 0, 1050); },
@@ -1514,6 +1526,156 @@
     }
   }
 
+
+  // ---------- 경기장: 한 바퀴마다 하늘 불꽃 + SANGMIN RACE 글자 ----------
+  const SKY_N = 1600;
+  const sky = {
+    pos: new Float32Array(SKY_N * 3), col: new Float32Array(SKY_N * 3), base: new Float32Array(SKY_N * 3),
+    vel: new Float32Array(SKY_N * 3), life: new Float32Array(SKY_N), max: new Float32Array(SKY_N),
+    next: 0, rockets: [], shows: []
+  };
+  for (let i = 0; i < SKY_N; i++) sky.pos[i * 3 + 1] = -5000;
+  const skyGeo = new THREE.BufferGeometry();
+  skyGeo.setAttribute('position', new THREE.BufferAttribute(sky.pos, 3));
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(sky.col, 3));
+  const skyPoints = new THREE.Points(skyGeo, new THREE.PointsMaterial({
+    size: 7, map: radialTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)'), vertexColors: true,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, sizeAttenuation: true
+  }));
+  skyPoints.frustumCulled = false;
+  scene.add(skyPoints);
+
+  const skyText = (function () {
+    const tex = canvasTexture(1024, 256, (g, w, h) => {
+      let fs = 150;
+      g.font = 'italic 900 ' + fs + 'px sans-serif';
+      // 기울임 글자 끝(E)이 잘리지 않게 폭에 맞춰 줄임
+      const mw = g.measureText('SANGMIN RACE').width;
+      if (mw > w * 0.86) { fs = Math.floor(fs * w * 0.86 / mw); g.font = 'italic 900 ' + fs + 'px sans-serif'; }
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      const gr = g.createLinearGradient(80, 0, w - 80, 0);
+      gr.addColorStop(0, '#3df2ff'); gr.addColorStop(0.5, '#ffffff'); gr.addColorStop(1, '#ff3d7f');
+      g.shadowColor = 'rgba(255, 120, 220, 0.9)'; g.shadowBlur = 36;
+      g.fillStyle = gr;
+      g.fillText('SANGMIN RACE', w / 2, h / 2 + 6);
+      g.shadowBlur = 0;
+      g.fillText('SANGMIN RACE', w / 2, h / 2 + 6);
+    });
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: 0 });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(150, 37.5, 1);
+    sp.visible = false;
+    sp.renderOrder = 5;
+    scene.add(sp);
+    return sp;
+  })();
+
+  const FW_COLORS = [[1, 0.24, 0.5], [0.24, 0.95, 1], [1, 0.82, 0.48], [0.71, 0.42, 1], [0.24, 1, 0.6], [1, 1, 1]];
+  function skySpark(x, y, z, vx, vy, vz, life, c) {
+    const i = sky.next; sky.next = (sky.next + 1) % SKY_N;
+    const k = i * 3;
+    sky.pos[k] = x; sky.pos[k + 1] = y; sky.pos[k + 2] = z;
+    sky.vel[k] = vx; sky.vel[k + 1] = vy; sky.vel[k + 2] = vz;
+    sky.base[k] = c[0]; sky.base[k + 1] = c[1]; sky.base[k + 2] = c[2];
+    sky.life[i] = sky.max[i] = life;
+  }
+  function skyBurst(x, y, z, c, n) {
+    const c2 = Math.random() < 0.5 ? c : pick(FW_COLORS);
+    for (let j = 0; j < n; j++) {
+      // 구 모양으로 고르게 퍼지게
+      const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+      const sp = rand(20, 30);
+      skySpark(x, y, z, Math.cos(a) * r * sp, u * sp + 4, Math.sin(a) * r * sp, rand(1.3, 2.2), j % 3 ? c : c2);
+    }
+    for (let j = 0; j < 14; j++) skySpark(x, y, z, rand(-6, 6), rand(-6, 6), rand(-6, 6), rand(0.3, 0.6), [1, 1, 1]);
+  }
+  const SKY_P = { x: 0, z: 0, yaw: 0 };
+  // 플레이어 앞쪽 하늘에서 불꽃놀이 시작
+  const SKY_DIR = new THREE.Vector3();
+  function skyShow(c) {
+    // 그 플레이어 카메라가 보는 방향 정면 하늘에 띄움
+    const cam = cameras[Math.max(0, game.humans.indexOf(c))] || cameras[0];
+    cam.getWorldDirection(SKY_DIR);
+    SKY_DIR.y = 0;
+    if (SKY_DIR.lengthSq() < 1e-4) { Track.pose(c.s, c.x, SKY_P); SKY_DIR.set(-Math.sin(SKY_P.yaw), 0, -Math.cos(SKY_P.yaw)); }
+    SKY_DIR.normalize();
+    const fx = SKY_DIR.x, fz = SKY_DIR.z;                        // 보는 방향
+    const rx = -fz, rz = fx;                                     // 오른쪽
+    const cx = cam.position.x + fx * 300, cz = cam.position.z + fz * 300;
+    // 화면이 좁아도(세로 화면·2인 분할) 글자가 잘리지 않게 폭을 맞춤
+    const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect);
+    sky.textW = Math.min(150, 2 * 300 * Math.tan(hHalf) * 0.62);
+    const spread = Math.min(85, sky.textW * 0.55);
+    const times = [0.55, 0.85, 1.15, 1.5, 1.9, 2.3];
+    times.forEach((t, k) => {
+      const off = (k % 2 ? 1 : -1) * rand(spread * 0.3, spread) * (k < 2 ? 0.6 : 1);
+      sky.rockets.push({ x: cx + rx * off, z: cz + rz * off, y: 0, vy: 0, top: rand(85, 120), launchAt: t - 0.5, burstAt: t, col: pick(FW_COLORS), done: false, flying: false });
+    });
+    sky.shows.push({ t: 0, x: cx, z: cz, y: 50, cam });
+    Sound.fireworks(times);
+  }
+  function clearSky() {
+    sky.rockets.length = 0; sky.shows.length = 0;
+    for (let i = 0; i < SKY_N; i++) { sky.life[i] = 0; sky.pos[i * 3 + 1] = -5000; }
+    skyText.visible = false;
+    skyGeo.attributes.position.needsUpdate = true;
+  }
+  function updateSky(dt) {
+    // 로켓: 위로 솟구치며 꼬리 → 목표 높이에서 펑
+    for (let i = sky.rockets.length - 1; i >= 0; i--) {
+      const r = sky.rockets[i];
+      r.launchAt -= dt; r.burstAt -= dt;
+      if (r.launchAt > 0) continue;
+      if (!r.flying) { r.flying = true; r.y = 0; r.vy = r.top / 0.5; }
+      r.y = Math.min(r.top, r.y + r.vy * dt);
+      skySpark(r.x + rand(-0.6, 0.6), r.y, r.z + rand(-0.6, 0.6), rand(-1, 1), rand(-8, -3), rand(-1, 1), 0.45, [1, 0.8, 0.5]);
+      if (r.burstAt <= 0) { skyBurst(r.x, r.top, r.z, r.col, 120); sky.rockets.splice(i, 1); }
+    }
+    // 불꽃 입자
+    let any = false;
+    for (let i = 0; i < SKY_N; i++) {
+      const k = i * 3;
+      if (sky.life[i] <= 0) {
+        if (sky.pos[k + 1] > -4000) { sky.pos[k + 1] = -5000; sky.col[k] = sky.col[k + 1] = sky.col[k + 2] = 0; any = true; }
+        continue;
+      }
+      any = true;
+      sky.life[i] -= dt;
+      const drag = 1 - 1.1 * dt;
+      sky.vel[k] *= drag; sky.vel[k + 1] = sky.vel[k + 1] * drag - 7 * dt; sky.vel[k + 2] *= drag;
+      sky.pos[k] += sky.vel[k] * dt; sky.pos[k + 1] += sky.vel[k + 1] * dt; sky.pos[k + 2] += sky.vel[k + 2] * dt;
+      const f = Math.max(0, sky.life[i] / sky.max[i]);
+      const tw = f < 0.35 ? (Math.random() < 0.5 ? 0.3 : 1) : 1;          // 사라질 때 반짝반짝
+      const b = Math.pow(f, 1.3) * tw;
+      sky.col[k] = sky.base[k] * b; sky.col[k + 1] = sky.base[k + 1] * b; sky.col[k + 2] = sky.base[k + 2] * b;
+    }
+    if (any) { skyGeo.attributes.position.needsUpdate = true; skyGeo.attributes.color.needsUpdate = true; }
+    // 하늘 글자: 아래에서 떠오름 → 잠시 머묾 → 위로 흩어지며 천천히 사라짐
+    const show = sky.shows[sky.shows.length - 1];
+    if (show) {
+      show.t += dt;
+      const t = show.t - 0.8;
+      let op = 0, rise = -14, sc = 1;
+      if (t > 0 && t < 0.8) { const e = t / 0.8; op = e; rise = -14 * (1 - e) * (1 - e); }
+      else if (t >= 0.8 && t < 2.4) { op = 1; rise = 0; }
+      else if (t >= 2.4 && t < 4.4) { const e = (t - 2.4) / 2; op = 1 - e * e * (3 - 2 * e); rise = 9 * e; sc = 1 + 0.08 * e; }
+      skyText.visible = t > 0 && t < 4.4;
+      skyText.material.opacity = op;
+      // 차가 커브를 돌아도 글자가 화면 가운데 하늘에 머물도록 카메라 앞쪽을 부드럽게 따라감
+      show.cam.getWorldDirection(SKY_DIR); SKY_DIR.y = 0;
+      if (SKY_DIR.lengthSq() > 1e-4) {
+        SKY_DIR.normalize();
+        const k = 1 - Math.exp(-4 * dt);
+        show.x += (show.cam.position.x + SKY_DIR.x * 300 - show.x) * k;
+        show.z += (show.cam.position.z + SKY_DIR.z * 300 - show.z) * k;
+      }
+      skyText.position.set(show.x, show.y + rise, show.z);
+      const tw = sky.textW || 150;
+      skyText.scale.set(tw * sc, tw * 0.25 * sc, 1);
+      if (t >= 4.4) sky.shows.length = 0;
+    }
+  }
+
   // ---------- 2인 도착 대결 결승선 ----------
   const finishGate = new THREE.Group();
   {
@@ -1616,6 +1778,7 @@
     game.timed = mode !== 'normal' && !game.vsFinish;
     game.winner = null;
     clearMissiles();
+    clearSky();
     finishGate.visible = game.vsFinish;
     game.laps = mode === 'race' && settings.raceType === 'laps';
     game.finishCount = 0;
@@ -1700,6 +1863,7 @@
 
   function goMenu() {
     clearMissiles();
+    clearSky();
     finishGate.visible = false;
     clearTraffic();
     clearParticles();
@@ -2147,6 +2311,8 @@
           const t = game.elapsed - c.lapStart;
           c.lastLap = t;
           if (!c.bestLap || t < c.bestLap) c.bestLap = t;
+          // 하늘 불꽃 + 글자: 4바퀴째, 그리고 8바퀴 완주 도착 때만
+          if (c.isHuman && (li === 4 || (game.laps && li === RACE_LAPS))) skyShow(c);
           if (c.isHuman && !(game.laps && li >= RACE_LAPS)) {
             popup((game.laps && li === RACE_LAPS - 1 ? '마지막 랩! · ' : 'LAP ' + (li + 1) + ' · ') + fmtLap(t), 'near', c.pIndex);
             Sound.levelUp();
@@ -2167,7 +2333,7 @@
         }
       }
     }
-    if (game.laps && game.state === 'playing' && game.humans.every((h) => h.finished)) endGame('finish', 3);
+    if (game.laps && game.state === 'playing' && game.humans.every((h) => h.finished)) endGame('finish', 4.6);
     const order = game.raceCars.slice().sort(raceCmp);
     order.forEach((c, i) => {
       c.rank = i + 1;
@@ -2217,7 +2383,12 @@
         game.timeLeft -= dt;
         const sec = Math.ceil(game.timeLeft);
         if (sec <= 10 && sec < game.warnSec && sec > 0) { game.warnSec = sec; Sound.tick(); }
-        if (game.timeLeft <= 0) { game.timeLeft = 0; endGame('time', game.mode === 'race' ? 3 : 2); }
+        if (game.timeLeft <= 0) {
+          game.timeLeft = 0;
+          // 시간제 레이스: 마지막 도착 때 하늘 불꽃 + 글자 (끝까지 보고 결과 화면으로)
+          if (game.mode === 'race') skyShow(game.humans[0]);
+          endGame('time', game.mode === 'race' ? 4.6 : 2);
+        }
       }
     }
     const playing = game.state === 'playing';
@@ -2529,6 +2700,7 @@
       const cars = st === 'menu' ? [players[0]] : (game.track === 'circuit' ? game.raceCars : game.humans);
       for (const c of cars) updateCarMesh(c, dt);
       updateParticles(dt);
+      updateSky(dt);
       const views = isSplit() ? 2 : 1;
       for (let i = 0; i < views; i++) updateCamera(i, dt);
     }
