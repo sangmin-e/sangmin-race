@@ -1620,7 +1620,10 @@
       const off = (k % 2 ? 1 : -1) * rand(spread * 0.3, spread) * (k < 2 ? 0.6 : 1);
       sky.rockets.push({ x: cx + rx * off, z: cz + rz * off, y: 0, vy: 0, top: rand(110, 170), launchAt: t - 0.5, burstAt: t, col: pick(FW_COLORS), done: false, flying: false });
     });
-    sky.shows.push({ t: 0, x: cam.position.x + fx * SKY_TD, z: cam.position.z + fz * SKY_TD, y: skyTextY(cam), cam });
+    // 타임어택: 멀리 떠 있는 달 위로 글자가 떠오름
+    const moon = game.mode === 'timeattack';
+    if (moon) sky.textW = Math.min(470, 2 * 1140 * Math.tan(hHalf) * 0.8);   // 달 지름(300)보다 조금 넓게
+    sky.shows.push({ t: 0, x: cam.position.x + fx * SKY_TD, z: cam.position.z + fz * SKY_TD, y: skyTextY(cam), cam, moon });
     Sound.fireworks(times);
   }
   function clearSky() {
@@ -1675,7 +1678,15 @@
       skyText.material.opacity = op;
       // 차가 커브를 돌아도 글자가 화면 가운데 하늘에 머물도록 카메라 앞쪽을 부드럽게 따라감
       show.cam.getWorldDirection(SKY_DIR); SKY_DIR.y = 0;
-      if (SKY_DIR.lengthSq() > 1e-4) {
+      if (show.moon) {
+        // 달(하늘 그룹: 카메라 x·z 기준 (0, 80, -1150), 지름 300) 바로 앞에서, 달 속에서 솟아올라 달 위에 머묾
+        const th = (sky.textW || 640) * 0.25;
+        const top = 80 + 150 + th * 0.5 + 12;
+        let y = top;
+        if (t > 0 && t < 1.4) { const e = t / 1.4; y = 80 + (top - 80) * (1 - (1 - e) * (1 - e) * (1 - e)); }
+        else if (t >= 2.8) y = top + 40 * Math.min(1, (t - 2.8) / 2.2);
+        show.x = show.cam.position.x; show.z = show.cam.position.z - 1140; show.y = y; rise = 0;
+      } else if (SKY_DIR.lengthSq() > 1e-4) {
         SKY_DIR.normalize();
         const k = 1 - Math.exp(-4 * dt);
         show.x += (show.cam.position.x + SKY_DIR.x * SKY_TD - show.x) * k;
