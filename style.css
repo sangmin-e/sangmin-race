@@ -298,12 +298,12 @@ button:disabled { cursor: not-allowed; opacity: 0.4; }
 .logo { display: flex; justify-content: center; align-items: baseline; gap: 10px; flex-wrap: wrap; font-style: italic; font-weight: 900; line-height: 1; }
 .logo .l1 { font-size: 56px; color: var(--cyan); text-shadow: 0 0 24px rgba(61, 242, 255, 0.6); }
 .logo .l2 {
-  font-size: 56px;
+  font-size: 56px; padding-right: 0.14em;   /* 기울어진 E가 잘리거나 3D 배지에 가리지 않게 */
   background: linear-gradient(180deg, #fff 30%, #ff9ac0); -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 0 18px rgba(255, 61, 127, 0.55));
 }
 .logo .l3 {
-  font-size: 24px; padding: 4px 10px; border-radius: 8px; transform: translateY(-12px);
+  margin-left: 4px; font-size: 24px; padding: 4px 10px; border-radius: 8px; transform: translateY(-12px);
   background: linear-gradient(90deg, var(--magenta), var(--violet)); color: #fff; font-style: normal;
 }
 .subtitle { margin: 8px 0 16px; color: var(--muted); font-size: 15px; }

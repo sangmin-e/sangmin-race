@@ -73,7 +73,21 @@
   };
   const MODE_ORDER = ['normal', 'timeattack', 'versus', 'race'];
 
-  const cruiseSpeed = (lv) => 22 + lv * 3;
+  // 난이도
+  //   ai: 컴퓨터 차 최고 속도 배율, corner: 커브를 얼마나 과감하게 도는지
+  //   catchFrom/catchMax/catchRange: 플레이어보다 catchFrom m 넘게 뒤처진 차는 최대 catchMax만큼 빨라짐
+  //   (고급일수록 바로 뒤에서부터 강하게 따라붙어서, 속도를 줄이면 뒷차가 금방 쫓아옴)
+  //   aheadFrom/aheadSlow: 플레이어보다 앞선 차가 기다려 주는 정도
+  //   road/level/gap: 고속도로 모드의 기본 속도, 레벨 오르는 간격, 장애물 간격 배율
+  const DIFFS = {
+    easy:   { name: '초급', ai: 0.9,  corner: 0.8,  catchFrom: 200, catchMax: 0.03, catchRange: 600, aheadFrom: 60,  aheadSlow: 0.88, road: 0.9,  level: 1.3, gap: 1.2 },
+    normal: { name: '중급', ai: 1.0,  corner: 0.9,  catchFrom: 120, catchMax: 0.06, catchRange: 400, aheadFrom: 120, aheadSlow: 0.94, road: 1.0,  level: 1.0, gap: 1.0 },
+    hard:   { name: '고급', ai: 1.03, corner: 0.95, catchFrom: 25,  catchMax: 0.16, catchRange: 300, aheadFrom: 220, aheadSlow: 0.97, road: 1.06, level: 0.8, gap: 0.85 }
+  };
+  const DIFF_ORDER = ['easy', 'normal', 'hard'];
+  const diff = () => DIFFS[settings.diff] || DIFFS.normal;
+
+  const cruiseSpeed = (lv) => (22 + lv * 3) * diff().road;
   const maxSpeed = (lv) => cruiseSpeed(lv) * 1.45;
   const laneX = (i) => -ROAD_HALF + LANE_W * (i + 0.5);
 
@@ -86,6 +100,7 @@
     timeMin: clamp(Number(store.get('timeMin', 2)) || 2, 1, 5),
     raceP: store.get('raceP', 1) === 2 ? 2 : 1,
     raceType: store.get('raceType', 'time') === 'laps' ? 'laps' : 'time',
+    diff: ['easy', 'normal', 'hard'].indexOf(store.get('diff', 'normal')) >= 0 ? store.get('diff', 'normal') : 'normal',
     musicVol: clamp(Number(store.get('musicVol', 60)), 0, 100),
     sfxVol: clamp(Number(store.get('sfxVol', 80)), 0, 100),
     music: store.get('music', 'synth'),
@@ -1473,7 +1488,7 @@
     game.finishCount = 0;
     game.timeLimit = mode === 'race' ? (game.laps ? RACE_LAP_TIME : RACE_TIME) : settings.timeMin * 60;
     game.timeLeft = game.timeLimit;
-    game.levelTime = mode === 'normal' ? 20 : Math.max(10, game.timeLimit / 9);
+    game.levelTime = (mode === 'normal' ? 20 : Math.max(10, game.timeLimit / 9)) * diff().level;
     game.level = 1;
     game.elapsed = 0;
     game.warnSec = 11;
@@ -1500,7 +1515,7 @@
         if (hIdx >= 0) c = game.humans[hIdx];
         else {
           c = aiCars[ai];
-          c.aiMax = RACE_VMAX * skills[ai];
+          c.aiMax = RACE_VMAX * skills[ai] * diff().ai;
           c.aiPref = rand(-4, 4);
           c.aiPrefT = rand(2, 6);
           ai++;
@@ -1721,7 +1736,7 @@
       o.mesh.position.set(o.x, 0, -o.s);
     }
   }
-  const nextGap = () => Math.max(15, 46 - game.level * 3) + rand(0, 22) - (game.humans.length === 2 ? 4 : 0);
+  const nextGap = () => (Math.max(15, 46 - game.level * 3) + rand(0, 22) - (game.humans.length === 2 ? 4 : 0)) * diff().gap;
 
   function updateTraffic(dt, live) {
     // 같은 차선의 앞차보다 빠르면 속도를 맞춰 겹치지 않게 함
@@ -1903,12 +1918,14 @@
     const latMax = 10 + 0.12 * c.speed;
     let kMax = 0;
     for (let d = 5; d <= 85; d += 10) kMax = Math.max(kMax, Math.abs(Track.curv(c.s + d)));
-    const cornerV = kMax > 1e-4 ? Math.sqrt((0.9 * latMax * 7) / (DRIFT * kMax)) : 999;
+    const D = diff();
+    const cornerV = kMax > 1e-4 ? Math.sqrt((D.corner * latMax * 7) / (DRIFT * kMax)) : 999;
     let band = 1;
     if (game.humans.length && game.state === 'playing') {
       const lead = c.s - leadS();
-      if (lead > 120) band = 0.94;           // 너무 앞서면 살짝 늦춤
-      else if (lead < -160) band = 1.04;     // 너무 뒤처지면 살짝 빠르게
+      if (lead > D.aheadFrom) band = D.aheadSlow;                     // 너무 앞서면 기다려 줌
+      else if (-lead > D.catchFrom)                                    // 뒤처지면 따라붙음 (고급일수록 강하게)
+        band = 1 + D.catchMax * Math.min(1, (-lead - D.catchFrom) / D.catchRange * 3);
     }
     let target = Math.min(c.aiMax * band * (c.finished ? 0.55 : 1), cornerV);
     c.aiPrefT -= dt;
@@ -2150,7 +2167,7 @@
     ui.modeIcon.textContent = inGame ? M.icon : '🏎️';
     ui.modeName.textContent = inGame
       ? M.name + (game.mode === 'race' && game.humans.length === 2 ? ' · 2인' : '') +
-        (game.mode === 'timeattack' || game.mode === 'versus' ? ' · ' + settings.timeMin + '분' : '')
+        (game.mode === 'timeattack' || game.mode === 'versus' ? ' · ' + settings.timeMin + '분' : '') + ' · ' + diff().name
       : '모드 선택';
     app.classList.toggle('playing', inGame);
     app.classList.toggle('split', isSplit());
@@ -2761,6 +2778,7 @@
     ui.optTime.hidden = !(mode === 'timeattack' || mode === 'versus');
     ui.optPlayers.hidden = mode !== 'race';
     $('opt-racetype').hidden = mode !== 'race';
+    document.querySelectorAll('.seg-btn[data-diff]').forEach((el) => el.classList.toggle('selected', el.dataset.diff === settings.diff));
     document.querySelectorAll('.seg-btn[data-p]').forEach((el) => el.classList.toggle('selected', Number(el.dataset.p) === settings.raceP));
     document.querySelectorAll('.seg-btn[data-rt]').forEach((el) => el.classList.toggle('selected', el.dataset.rt === settings.raceType));
     const bestFinish = Number(store.get('bestFinish', 0)) || 0;
@@ -2785,6 +2803,13 @@
   //  이벤트
   // ===============================================================
   document.querySelectorAll('.mode-card').forEach((el) => el.addEventListener('click', () => { Sound.init(); Sound.click(); selectMode(el.dataset.mode); }));
+  document.querySelectorAll('.seg-btn[data-diff]').forEach((el) => el.addEventListener('click', () => {
+    Sound.init(); Sound.click();
+    el.blur();
+    settings.diff = DIFFS[el.dataset.diff] ? el.dataset.diff : 'normal';
+    store.set('diff', settings.diff);
+    selectMode(settings.mode);
+  }));
   document.querySelectorAll('.seg-btn[data-rt]').forEach((el) => el.addEventListener('click', () => {
     Sound.init(); Sound.click();
     settings.raceType = el.dataset.rt === 'laps' ? 'laps' : 'time';
