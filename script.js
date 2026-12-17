@@ -2380,14 +2380,19 @@
     if (live) {
       game.elapsed += dt;
       if (game.timed) {
+        const tPrev = game.timeLeft;
         game.timeLeft -= dt;
+        // 타임어택: 전체 시간의 딱 중간에 하늘 불꽃 + 글자
+        if (game.mode === 'timeattack' && tPrev > game.timeLimit / 2 && game.timeLeft <= game.timeLimit / 2) skyShow(game.humans[0]);
         const sec = Math.ceil(game.timeLeft);
         if (sec <= 10 && sec < game.warnSec && sec > 0) { game.warnSec = sec; Sound.tick(); }
         if (game.timeLeft <= 0) {
           game.timeLeft = 0;
           // 시간제 레이스: 마지막 도착 때 하늘 불꽃 + 글자 (끝까지 보고 결과 화면으로)
-          if (game.mode === 'race') skyShow(game.humans[0]);
-          endGame('time', game.mode === 'race' ? 4.6 : 2);
+          // 타임어택도 마지막에 한 번
+          const showSky = game.mode === 'race' || game.mode === 'timeattack';
+          if (showSky) skyShow(game.humans[0]);
+          endGame('time', showSky ? 4.6 : 2);
         }
       }
     }
